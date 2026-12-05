@@ -1,0 +1,449 @@
+#!/bin/sh
+
+# Exit on the first failing command
+set -e
+
+cd -- "$(dirname -- "$0")"
+
+if [ "${IN_CONTAINER:-1}" -ne 0 ] # Not running in a container
+then
+    ./lint
+fi
+
+T=$(mktemp -d -- "${TMPDIR:-/tmp}/$(basename -- "$0").XXXXXX")
+
+# Called by the EXIT trap, which shellcheck doesn't follow in sh
+# shellcheck disable=SC2329
+_trap ()
+{
+    chmod -R -- u+rwX "${T:?}" 2>/dev/null || true # Members stored without write permission
+    rm -rf -- "${T:?}"
+}
+trap _trap EXIT
+
+# dash and BusyBox sh run the EXIT trap on a signal only if the signal is trapped too
+trap 'exit 2' HUP INT TERM
+
+TARDIFF=${PWD:?}/tardiff
+SKIPPED=
+
+# tardiff's own temporary directories go here, so that each run can check they're removed
+mkdir -- "${T:?}/tmp"
+TMPDIR=${T:?}/tmp
+export TMPDIR
+
+fail ()
+{
+    printf '%s\n' "${1?}" >&2
+    cat -- "${T:?}/out" "${T:?}/err" >&2
+    exit 1
+}
+
+# Run tardiff, and check its exit status and that it removed its temporary directory
+check ()
+{
+    EXPECTED=${1:?}
+    shift
+    STATUS=0
+    "${TARDIFF:?}" "$@" >"${T:?}/out" 2>"${T:?}/err" || STATUS=$?
+    [ "${STATUS:?}" -eq "${EXPECTED:?}" ] ||
+        fail "Expected exit ${EXPECTED:?}, got ${STATUS:?}: tardiff $*"
+    [ ! "$(ls -A -- "${T:?}/tmp")" ] ||
+        fail "Temporary directory left behind: tardiff $*"
+}
+
+has ()
+{
+    grep -q -F -e "${1?}" -- "${T:?}/out"
+}
+
+err_has ()
+{
+    grep -q -F -e "${1?}" -- "${T:?}/err"
+}
+
+skip ()
+{
+    printf 'Skipping %s: not supported here\n' "${1?}" >&2
+    SKIPPED="${SKIPPED:+${SKIPPED?}, }${1?}"
+}
+
+diff_supports ()
+{
+    diff "$@" -- /dev/null /dev/null >/dev/null 2>&1 # Exits 2 on an unknown option
+}
+
+tar_strips ()
+{
+    mkdir -p -- "${T:?}/strip"
+    tar -x -f "${T:?}/proj-a.tar" -C "${T:?}/strip" --strip-components 1 >/dev/null 2>&1
+}
+
+# A tar file holding f, for each of two contents: NAME-a.tar and NAME-b.tar
+pair ()
+{
+    mkdir -- "${T:?}/${1:?}-a" "${T:?}/${1:?}-b"
+    printf '%b' "${2?}" >"${T:?}/${1:?}-a/f"
+    printf '%b' "${3?}" >"${T:?}/${1:?}-b/f"
+    tar -c -f "${T:?}/${1:?}-a.tar" -C "${T:?}/${1:?}-a" .
+    tar -c -f "${T:?}/${1:?}-b.tar" -C "${T:?}/${1:?}-b" .
+}
+
+echo 'Making test archives' >&2
+
+mkdir -- "${T:?}/a" "${T:?}/a/dir"
+echo 'same'                 >"${T:?}/a/same"
+echo ''                     >"${T:?}/a/-hyphen"
+echo ''                     >"${T:?}/a/with space"
+echo ''                     >"${T:?}/a/       "
+printf 'one\ntwo\nthree\n'  >"${T:?}/a/dir/changed"
+echo 'removed'              >"${T:?}/a/removed"
+mkdir --                     "${T:?}/b"
+cp -pR --                    "${T:?}/a/." \
+                             "${T:?}/b"
+printf 'one\nTWO\nthree\n'  >"${T:?}/b/dir/changed"
+rm --                        "${T:?}/b/removed"
+echo 'added'                >"${T:?}/b/added"
+
+tar -c -f "${T:?}/a.tar" -C "${T:?}/a" .
+tar -c -f "${T:?}/b.tar" -C "${T:?}/b" .
+cp -- "${T:?}/a.tar" "${T:?}/same.tar"
+cp -- "${T:?}/a.tar" "${T:?}/-x.tar"
+cp -- "${T:?}/a.tar" "${T:?}/-"
+cp -- "${T:?}/a.tar" "${T:?}/  .tar"
+gzip -c -- "${T:?}/a.tar" >"${T:?}/a.tar.gz"
+echo 'not a tar file' >"${T:?}/notes.txt"
+
+mkdir -- "${T:?}/proj-a" "${T:?}/proj-a/project-1.0" "${T:?}/proj-b" "${T:?}/proj-b/project-1.1"
+echo 'same' >"${T:?}/proj-a/project-1.0/f"
+echo 'same' >"${T:?}/proj-b/project-1.1/f"
+tar -c -f "${T:?}/proj-a.tar" -C "${T:?}/proj-a" project-1.0
+tar -c -f "${T:?}/proj-b.tar" -C "${T:?}/proj-b" project-1.1
+
+pair binary 'a\0000b\nline\n' 'a\0000b\nother\n'
+pair blank 'x\ny\n' 'x\n\ny\n'
+pair space 'a b\n' 'a   b\n'
+pair case 'Hello\n' 'hello\n'
+pair allspace 'ab\n' 'a b\n'
+pair context '1\n2\n3\n4\n5\n' '1\n2\nthree\n4\n5\n'
+pair passspace 'a b 1\n' 'a b 2\n'
+
+# Lines that differ only after a prefix holding ', ", $, \, ` and a space
+WEIRD_RE="^x='a\"b \\\$c\`d'"
+mkdir -- "${T:?}/ignore-a" "${T:?}/ignore-b"
+printf '%s\n' "x='a\"b \$c\`d'1" 'v=1' 'same' >"${T:?}/ignore-a/f"
+printf '%s\n' "x='a\"b \$c\`d'2" 'v=2' 'same' >"${T:?}/ignore-b/f"
+tar -c -f "${T:?}/ignore-a.tar" -C "${T:?}/ignore-a" .
+tar -c -f "${T:?}/ignore-b.tar" -C "${T:?}/ignore-b" .
+
+# Files that differ, named with ', ", $, ` and a space, and with .o and .tmp
+WEIRD_NAME="a'b\"c\$d\`e f"
+mkdir -- "${T:?}/exclude-a" "${T:?}/exclude-b"
+for SIDE in a b
+do
+    echo "${SIDE:?}" >"${T:?}/exclude-${SIDE:?}/${WEIRD_NAME:?}"
+    echo "${SIDE:?}" >"${T:?}/exclude-${SIDE:?}/main.o"
+    echo "${SIDE:?}" >"${T:?}/exclude-${SIDE:?}/main.tmp"
+    echo 'same'      >"${T:?}/exclude-${SIDE:?}/same"
+    tar -c -f "${T:?}/exclude-${SIDE:?}.tar" -C "${T:?}/exclude-${SIDE:?}" .
+done
+
+# A member with mode 000, in a directory with mode 555
+mkdir -- "${T:?}/locked" "${T:?}/locked/ro"
+echo 'locked' >"${T:?}/locked/locked"
+echo 'inside' >"${T:?}/locked/ro/inside"
+echo '#mtree
+./ro type=dir mode=0555
+./ro/inside type=file mode=0644 contents=ro/inside
+./locked type=file mode=0000 contents=locked' >"${T:?}/locked.mtree"
+LOCKED=0 #true
+if (cd -- "${T:?}/locked" && tar -c -f ../locked.tar @../locked.mtree) 2>/dev/null # bsdtar
+then
+    :
+elif tar -c -f "${T:?}/locked.tar" --mode=a-w -C "${T:?}/locked" ro 2>/dev/null && # GNU tar
+     tar -r -f "${T:?}/locked.tar" --mode=000 -C "${T:?}/locked" locked 2>/dev/null
+then
+    :
+elif [ "$(id -u)" -eq 0 ] # Root can read a member with mode 000
+then
+    chmod -- 000 "${T:?}/locked/locked"
+    chmod -- 555 "${T:?}/locked/ro"
+    tar -c -f "${T:?}/locked.tar" -C "${T:?}/locked" .
+else
+    LOCKED=1 #false
+fi
+
+echo >&2
+echo 'Testing -h, an unknown option, and the wrong number of arguments' >&2
+
+check 0 -h
+err_has 'Usage:' || fail 'No usage'
+check 2 -Z "${T:?}/a.tar" "${T:?}/b.tar"
+err_has 'Usage:' || fail 'No usage'
+check 2
+check 2 "${T:?}/a.tar"
+check 2 "${T:?}/a.tar" "${T:?}/b.tar" "${T:?}/same.tar"
+check 2 -- "${T:?}/a.tar"
+check 2 '' "${T:?}/b.tar"
+check 2 "${T:?}/a.tar" ''
+
+echo >&2
+echo 'Testing a missing tar, a directory, a file that is not a tar, and an unreadable tar' >&2
+
+check 2 "${T:?}/a.tar" "${T:?}/missing.tar"
+err_has 'missing.tar not found' || fail 'No message'
+check 2 "${T:?}/missing.tar" "${T:?}/b.tar"
+check 2 "${T:?}/a" "${T:?}/b.tar"
+err_has 'is a directory' || fail 'No message'
+check 2 "${T:?}/a.tar" "${T:?}/notes.txt"
+[ -s "${T:?}/err" ] || fail 'No message'
+
+if [ "$(id -u)" -ne 0 ] # Root can read it anyway
+then
+    cp -- "${T:?}/a.tar" "${T:?}/unreadable.tar"
+    chmod -- 000 "${T:?}/unreadable.tar"
+    check 2 "${T:?}/a.tar" "${T:?}/unreadable.tar"
+    err_has 'is not readable' || fail 'No message'
+fi
+
+echo >&2
+echo 'Testing bad option values, which diff and tar check' >&2
+
+# tardiff exits with diff's own status, which is 2 for GNU and BSD diff, and 1 for BusyBox diff
+DIFF_STATUS=0
+diff -U abc -- /dev/null /dev/null >/dev/null 2>&1 || DIFF_STATUS=$?
+[ "${DIFF_STATUS:?}" -ne 0 ] || fail 'diff accepts -U abc'
+check "${DIFF_STATUS:?}" -U abc "${T:?}/a.tar" "${T:?}/b.tar"
+
+if tar_strips
+then
+    check 2 -s abc "${T:?}/a.tar" "${T:?}/b.tar"
+    check 2 -s '' "${T:?}/a.tar" "${T:?}/b.tar"
+fi
+
+echo >&2
+echo 'Testing identical archives, archives that differ, and a compressed archive' >&2
+
+check 0 "${T:?}/a.tar" "${T:?}/same.tar"
+[ ! -s "${T:?}/out" ] || fail 'Output from identical archives'
+
+check 1 "${T:?}/a.tar" "${T:?}/b.tar"
+has 'a/dir/changed' || fail 'No a/dir/changed'
+has 'b/dir/changed' || fail 'No b/dir/changed'
+has 'Only in a: removed' || fail 'No removed file'
+has 'Only in b: added' || fail 'No added file'
+
+check 0 "${T:?}/a.tar" "${T:?}/a.tar.gz"
+
+echo >&2
+echo 'Testing --' >&2
+
+check 1 -- "${T:?}/a.tar" "${T:?}/b.tar"
+cp -- "${T:?}/out" "${T:?}/out-plain"
+check 1 "${T:?}/a.tar" "${T:?}/b.tar"
+cmp -s -- "${T:?}/out" "${T:?}/out-plain" || fail 'Output changed with --'
+check 1 -- -- "${T:?}/a.tar" "${T:?}/b.tar"
+cmp -s -- "${T:?}/out" "${T:?}/out-plain" || fail 'Output changed with -- --'
+
+check 1 -- -q -- "${T:?}/a.tar" "${T:?}/b.tar"
+has 'Files a/dir/changed and b/dir/changed differ' || fail '-q after -- not passed'
+
+check 2 -x -- extra "${T:?}/a.tar" "${T:?}/b.tar"
+err_has 'Usage:' || fail 'The -x pattern -- was taken for a separator'
+
+if diff_supports -x x
+then
+    check 1 -x -- -- -q "${T:?}/a.tar" "${T:?}/b.tar"
+    has 'Files a/dir/changed and b/dir/changed differ' || fail 'No separator after -x --'
+else
+    skip '-x -- --'
+fi
+
+echo >&2
+echo 'Testing tar files whose names start with - or a space' >&2
+
+(
+    cd -- "${T:?}"
+    check 0 ./-x.tar ./-
+    check 0 './  .tar' ./-x.tar
+    check 1 ./-x.tar b.tar
+)
+
+echo >&2
+echo 'Testing -s' >&2
+
+check 1 "${T:?}/proj-a.tar" "${T:?}/proj-b.tar"
+
+if tar_strips
+then
+    check 0 -s 1 "${T:?}/proj-a.tar" "${T:?}/proj-b.tar"
+else
+    skip '-s'
+fi
+
+echo >&2
+echo "Testing tardiff's diff options" >&2
+
+if diff_supports -a
+then
+    check 1 "${T:?}/binary-a.tar" "${T:?}/binary-b.tar"
+    ! has 'other' || fail 'Not treated as binary'
+    check 1 -a "${T:?}/binary-a.tar" "${T:?}/binary-b.tar"
+    has 'other' || fail '-a not passed'
+else
+    skip '-a'
+fi
+
+for OPTION in B:blank b:space i:case w:allspace
+do
+    LETTER=${OPTION%%:*}
+    NAME=${OPTION#*:}
+    if diff_supports "-${LETTER:?}"
+    then
+        check 1 "${T:?}/${NAME:?}-a.tar" "${T:?}/${NAME:?}-b.tar"
+        check 0 "-${LETTER:?}" "${T:?}/${NAME:?}-a.tar" "${T:?}/${NAME:?}-b.tar"
+    else
+        skip "-${LETTER:?}"
+    fi
+done
+
+if diff_supports -I x
+then
+    check 1 -I "${WEIRD_RE:?}" "${T:?}/ignore-a.tar" "${T:?}/ignore-b.tar"
+    check 0 -I "${WEIRD_RE:?}" -I '^v=' "${T:?}/ignore-a.tar" "${T:?}/ignore-b.tar"
+else
+    skip '-I'
+fi
+
+if diff_supports -N
+then
+    check 1 -N "${T:?}/a.tar" "${T:?}/b.tar"
+    ! has 'Only in' || fail '-N not passed'
+else
+    skip '-N'
+fi
+
+if diff_supports -q
+then
+    check 1 -q "${T:?}/context-a.tar" "${T:?}/context-b.tar"
+    has 'Files a/f and b/f differ' || fail '-q not passed'
+else
+    skip '-q'
+fi
+
+if diff_supports -u
+then
+    check 1 -u "${T:?}/context-a.tar" "${T:?}/context-b.tar"
+    has '--- a/f' || fail '-u not passed'
+    grep -q '^ ' -- "${T:?}/out" || fail 'No context lines with -u'
+
+    if command -v patch >/dev/null
+    then
+        cp -pR -- "${T:?}/context-a" "${T:?}/patched"
+        (cd -- "${T:?}/patched" && patch -p1) <"${T:?}/out" >/dev/null
+        diff -r -- "${T:?}/patched" "${T:?}/context-b"
+    else
+        skip 'patch -p1'
+    fi
+else
+    skip '-u'
+fi
+
+if diff_supports -U 0
+then
+    check 1 -U 0 "${T:?}/context-a.tar" "${T:?}/context-b.tar"
+    has '+three' || fail '-U not passed'
+    ! grep -q '^ ' -- "${T:?}/out" || fail 'Context lines with -U 0'
+else
+    skip '-U'
+fi
+
+if diff_supports -x x
+then
+    check 1 -x '*.o' "${T:?}/exclude-a.tar" "${T:?}/exclude-b.tar"
+    check 0 -x "${WEIRD_NAME:?}" -x '*.o' -x '*.tmp' "${T:?}/exclude-a.tar" "${T:?}/exclude-b.tar"
+else
+    skip '-x'
+fi
+
+echo >&2
+echo 'Testing options passed after --' >&2
+
+if diff_supports -s
+then
+    check 0 -- -s "${T:?}/a.tar" "${T:?}/same.tar"
+    has 'Files a/same and b/same are identical' || fail '-s not passed'
+    (
+        cd -- "${T:?}"
+        check 0 -- -s -- ./-x.tar same.tar
+    )
+else
+    skip '-- -s'
+fi
+
+if diff_supports -I x
+then
+    check 1 "${T:?}/passspace-a.tar" "${T:?}/passspace-b.tar"
+    check 0 -- -I 'a b' -- "${T:?}/passspace-a.tar" "${T:?}/passspace-b.tar"
+else
+    skip '-- -I'
+fi
+
+echo >&2
+echo 'Testing a member with mode 000 in a directory with mode 555' >&2
+
+if [ "${LOCKED:?}" -eq 0 ]
+then
+    check 0 "${T:?}/locked.tar" "${T:?}/locked.tar"
+else
+    skip 'mode 000'
+fi
+
+echo >&2
+if [ "${SKIPPED?}" ]
+then
+    printf 'Skipped: %s\n' "${SKIPPED:?}" >&2
+fi
+echo "All tests passed." >&2
+
+CONTAINER=
+if [ "${IN_CONTAINER:-1}" -ne 0 ] # Not running in a container
+then
+    if container system status >/dev/null 2>&1 # macOS container
+    then
+        CONTAINER=container
+    elif podman info >/dev/null 2>&1 # Podman
+    then
+        CONTAINER=podman
+    elif docker info >/dev/null 2>&1 # Docker
+    then
+        CONTAINER=docker
+    fi
+fi
+
+FAILED=
+
+run_in_container ()
+{
+    echo >&2
+    printf 'Re-running in %s.\n' "${1:?}" >&2
+    if ! "${CONTAINER:?}" run --rm -e IN_CONTAINER=0 -v "${PWD:?}":/wd -w /wd "${1:?}" sh -c "${2:?} && ./test" # Run in a container
+    then
+        FAILED="${FAILED?} ${1:?}"
+    fi
+}
+
+if [ "${CONTAINER?}" ]
+then
+    run_in_container docker.io/library/debian 'apt-get update -qq && apt-get install -y -qq patch >/dev/null'
+    run_in_container docker.io/library/ubuntu 'apt-get update -qq && apt-get install -y -qq patch >/dev/null'
+    run_in_container docker.io/library/fedora 'dnf install -y -q diffutils tar gzip patch >/dev/null'
+    run_in_container docker.io/library/busybox true
+fi
+
+if [ "${FAILED?}" ]
+then
+    echo >&2
+    printf 'Failed in:%s\n' "${FAILED:?}" >&2
+    exit 1
+fi

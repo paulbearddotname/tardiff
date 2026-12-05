@@ -1,0 +1,146 @@
+.TH TARDIFF 1 2026-12-06 "tardiff 1.0.0" "User Commands"
+.SH NAME
+tardiff \- compare two tar files with diff
+.SH SYNOPSIS
+.B tardiff
+.RB [ \-h ]
+.RB [ \-aBbiNquw ]
+.RB [ \-I
+.IR RE ]...\&
+.RB [ \-U
+.IR NUM ]
+.RB [ \-x
+.IR PAT ]...\&
+.RB [ \-s
+.IR STRIP ]
+.RB [ \-\-
+.RI [ DIFF_OPTION ...]
+.RB [ \-\- ]]
+.I TAR_A TAR_B
+.SH DESCRIPTION
+\fBtardiff\fR compares two tar files with \fBdiff\fR, by extracting them to a
+temporary directory.
+.PP
+Each tar file is extracted into its own directory, \fBa\fR or \fBb\fR, and
+\fBdiff \-r\fR compares the two.
+The paths in the output start with \fBa/\fR and \fBb/\fR, as in
+\fBgit diff\fR, so a unified diff can be applied with \fBpatch \-p1\fR.
+.PP
+The options \fB\-aBbiNquw\fR, \fB\-I\fR, \fB\-U\fR and \fB\-x\fR are passed to
+\fBdiff\fR.
+Options between \fB\-\-\fR and the tar files are passed to \fBdiff\fR as they
+are, after those.
+A second \fB\-\-\fR, after them, is optional.
+\fBdiff\fR and \fBtar\fR check the values of the options.
+.PP
+\fBtardiff\fR exits with the status of \fBdiff\fR: 0 if the archives are the
+same, 1 if they differ, and 2 for trouble.
+The temporary directory is removed however \fBtardiff\fR exits, and the tar
+files are not changed.
+.SH OPTIONS
+.TP
+.B \-h
+Show this help.
+.TP
+.B \-a
+Compare every file as text.
+.TP
+.B \-B
+Ignore changes that only add or remove blank lines.
+.TP
+.B \-b
+Ignore changes in the amount of white space.
+.TP
+.B \-i
+Ignore case.
+.TP
+.BI \-I " RE"
+Ignore changes whose lines all match \fIRE\fR.
+.TP
+.B \-N
+Treat a file missing from one archive as empty.
+.TP
+.B \-q
+Only say which files differ.
+.TP
+.B \-u
+Show a unified diff with 3 lines of context.
+.TP
+.BI \-U " NUM"
+Show a unified diff with \fINUM\fR lines of context.
+.TP
+.B \-w
+Ignore all white space.
+.TP
+.BI \-x " PAT"
+Skip files and directories whose names match \fIPAT\fR.
+.TP
+.BI \-s " STRIP"
+Strip \fISTRIP\fR leading path components from each member.
+.TP
+.I DIFF_OPTION
+Option passed to \fBdiff\fR as it is.
+.TP
+.I TAR_A
+Tar file A.
+.TP
+.I TAR_B
+Tar file B.
+.SH EXAMPLES
+Show a unified diff of two releases, ignoring their top\-level directories:
+.PP
+.RS
+.nf
+tardiff \-u \-s 1 project\-1.0.tar.gz project\-1.1.tar.gz
+.fi
+.RE
+.PP
+List the files that differ, skipping object files:
+.PP
+.RS
+.nf
+tardiff \-q \-x '*.o' old.tar new.tar
+.fi
+.RE
+.PP
+Compare symbolic links instead of following them, with GNU diff:
+.PP
+.RS
+.nf
+tardiff \-u \-\- \-\-no\-dereference \-\- old.tar new.tar
+.fi
+.RE
+.SH FILES
+.TP
+.I ${TMPDIR:\-/tmp}/tardiff.XXXXXX
+The temporary directory the tar files are extracted into.
+It is removed when \fBtardiff\fR exits.
+.SH BUGS
+Both archives are extracted in full, so the temporary directory needs room for
+both.
+.PP
+\fBdiff\fR compares contents only.
+Differences in permissions, owners or modification times are not shown.
+.PP
+\fBdiff\fR follows symbolic links.
+With GNU diff, \fB\-\- \-\-no\-dereference \-\-\fR compares the links
+themselves.
+.PP
+Options are passed to whichever \fBdiff\fR is installed.
+BusyBox diff lacks \fB\-I\fR and \fB\-x\fR, and long options such as
+\fB\-\-no\-dereference\fR only work with GNU diff.
+.PP
+A tar file whose name starts with \fB\-\fR must be given with a leading
+\fB./\fR, such as \fB./\-x.tar\fR.
+Tar files can't be read from stdin.
+.PP
+Archive members are extracted with the protections of \fBtar\fR against
+absolute paths and \fB..\fR.
+Don't use \fBtardiff\fR as root on archives you don't trust.
+.SH AUTHOR
+Paul Beard.
+.UR https://paulbeard.name
+.UE
+.SH COPYRIGHT
+Copyright (c) 2026 Paul Beard.
+BSD 2\-Clause licence.

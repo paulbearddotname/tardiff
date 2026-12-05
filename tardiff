@@ -1,0 +1,197 @@
+#!/bin/sh
+
+# Copyright (c) 2026 Paul Beard. All rights reserved.
+#
+# Redistribution and use in source and binary forms, with or without
+# modification, are permitted provided that the following conditions
+# are met:
+# 1. Redistributions of source code must retain the above copyright
+#    notice, this list of conditions and the following disclaimer.
+# 2. Redistributions in binary form must reproduce the above copyright
+#    notice, this list of conditions and the following disclaimer in the
+#    documentation and/or other materials provided with the distribution.
+#
+# THIS SOFTWARE IS PROVIDED BY THE AUTHOR AND CONTRIBUTORS ``AS IS'' AND
+# ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+# IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+# ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE LIABLE
+# FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+# DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+# OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+# HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+# LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+# OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+# SUCH DAMAGE.
+
+# Exit on the first failing command
+set -e
+
+usage ()
+{
+    SCRIPT_NAME=$(basename -- "$0")
+
+    echo "tardiff version 1.0.0
+Copyright (c) 2026 Paul Beard.
+Website: paulbeard.name
+
+tardiff compares two tar files with diff, by extracting them to a temporary directory.
+
+Usage: ${SCRIPT_NAME:?} [-h] [-aBbiNquw] [-I RE]... [-U NUM] [-x PAT]... [-s STRIP]
+               [-- [DIFF_OPTION...] [--]] TAR_A TAR_B
+
+Options:
+ -h          show this help
+ -a          compare every file as text
+ -B          ignore changes that only add or remove blank lines
+ -b          ignore changes in the amount of white space
+ -i          ignore case
+ -I RE       ignore changes whose lines all match RE
+ -N          treat a file missing from one archive as empty
+ -q          only say which files differ
+ -u          show a unified diff with 3 lines of context
+ -U NUM      show a unified diff with NUM lines of context
+ -w          ignore all white space
+ -x PAT      skip files and directories whose names match PAT
+ -s STRIP    strip STRIP leading path components from each member
+ DIFF_OPTION option passed to diff as it is
+ TAR_A       tar file A
+ TAR_B       tar file B
+
+Examples:
+  Show a unified diff of two releases, ignoring their top-level directories
+    ${SCRIPT_NAME:?} -u -s 1 project-1.0.tar.gz project-1.1.tar.gz
+  List the files that differ, skipping object files
+    ${SCRIPT_NAME:?} -q -x '*.o' old.tar new.tar
+  Compare symbolic links instead of following them, with GNU diff
+    ${SCRIPT_NAME:?} -u -- --no-dereference -- old.tar new.tar" >&2
+}
+
+# DIFF_OPTIONS holds option letters and references to VALUE_n, never values, so that eval never parses a value
+DIFF_OPTIONS=
+VALUES=0
+OPTIONS_END=1
+while getopts haBbiI:NquU:wx:s: OPT
+do
+    case "${OPT?}" in
+        a|B|b|i|N|q|u|w)
+            DIFF_OPTIONS="${DIFF_OPTIONS?}-${OPT:?} "
+            ;;
+        I|U|x)
+            VALUES=$((VALUES + 1))
+            eval "VALUE_${VALUES:?}=\${OPTARG?}"
+            DIFF_OPTIONS="${DIFF_OPTIONS?}-${OPT:?} \"\${VALUE_${VALUES:?}?}\" "
+            ;;
+        s)
+            STRIP=${OPTARG?}
+            ;;
+        *)
+            usage
+            [ "${OPT?}" = h ] || exit 2
+            exit
+            ;;
+    esac
+    OPTIONS_END=${OPTIND:?}
+done
+
+SEPARATOR=1 #false
+if [ "${OPTIND:?}" -gt "${OPTIONS_END:?}" ] # getopts consumed a --
+then
+    SEPARATOR=0 #true
+fi
+shift $((OPTIND - 1))
+
+if [ $# -lt 2 ] || { [ "${SEPARATOR:?}" -ne 0 ] && [ $# -ne 2 ]; }
+then
+    usage
+    exit 2
+fi
+
+eval "TAR_A=\${$(($# - 1))}"
+eval "TAR_B=\${$#}"
+if [ ! "${TAR_A?}" ] || [ ! "${TAR_B?}" ]
+then
+    usage
+    exit 2
+fi
+
+for TAR in "${TAR_A:?}" "${TAR_B:?}"
+do
+    if [ ! -e "${TAR:?}" ]
+    then
+        printf '%s not found\n' "${TAR:?}" >&2
+        exit 2
+    fi
+
+    if [ -d "${TAR:?}" ]
+    then
+        printf '%s is a directory\n' "${TAR:?}" >&2
+        exit 2
+    fi
+
+    if [ ! -r "${TAR:?}" ]
+    then
+        printf '%s is not readable\n' "${TAR:?}" >&2
+        exit 2
+    fi
+done
+
+# Keep the arguments before the tar files, and drop a second --
+N=$(($# - 2))
+if [ "${N:?}" -gt 0 ] && eval "[ \"\${${N:?}}\" = -- ]"
+then
+    N=$((N - 1))
+fi
+
+I=0
+for ARG
+do
+    shift
+    I=$((I + 1))
+    if [ "${I:?}" -le "${N:?}" ]
+    then
+        set -- "$@" "${ARG?}"
+    fi
+done
+
+# tardiff's own diff options, then the ones after --
+eval "set -- ${DIFF_OPTIONS?} \"\$@\""
+
+extract ()
+{
+    if [ "${STRIP+set}" ] # -s given, even if empty, so that tar reports it
+    then
+        tar -x -o -f "${1:?}" -C "${2:?}" --strip-components "${STRIP?}"
+    else
+        tar -x -o -f "${1:?}" -C "${2:?}"
+    fi
+}
+
+T=$(mktemp -d -- "${TMPDIR:-/tmp}/tardiff.XXXXXX")
+
+# Called by the EXIT trap, which shellcheck doesn't follow in sh
+# shellcheck disable=SC2329
+_trap ()
+{
+    chmod -R -- u+rwX "${T:?}" 2>/dev/null || true # Members stored without write permission
+    rm -rf -- "${T:?}"
+}
+trap _trap EXIT
+
+# dash and BusyBox sh run the EXIT trap on a signal only if the signal is trapped too
+trap 'exit 2' HUP INT TERM
+
+mkdir -- "${T:?}/a" "${T:?}/b"
+
+extract "${TAR_A:?}" "${T:?}/a" || exit 2
+extract "${TAR_B:?}" "${T:?}/b" || exit 2
+
+# Members stored without read permission can still be compared
+chmod -R -- u+rwX "${T:?}/a" "${T:?}/b"
+
+STATUS=0
+(
+    cd -- "${T:?}" &&
+    diff -r "$@" -- a b
+) || STATUS=$?
+
+exit "${STATUS:?}"
