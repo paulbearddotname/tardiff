@@ -111,7 +111,13 @@ cp -- "${T:?}/a.tar" "${T:?}/same.tar"
 cp -- "${T:?}/a.tar" "${T:?}/-x.tar"
 cp -- "${T:?}/a.tar" "${T:?}/-"
 cp -- "${T:?}/a.tar" "${T:?}/  .tar"
-gzip -c -- "${T:?}/a.tar" >"${T:?}/a.tar.gz"
+for Z in gzip:gz bzip2:bz2 xz:xz
+do
+    if "${Z%%:*}" -c </dev/null >/dev/null 2>&1 # Compressor found
+    then
+        "${Z%%:*}" -c -- "${T:?}/a.tar" >"${T:?}/a.tar.${Z#*:}"
+    fi
+done
 echo 'not a tar file' >"${T:?}/notes.txt"
 
 mkdir -- "${T:?}/proj-a" "${T:?}/proj-a/project-1.0" "${T:?}/proj-b" "${T:?}/proj-b/project-1.1"
@@ -222,7 +228,7 @@ then
 fi
 
 echo >&2
-echo 'Testing identical archives, archives that differ, and a compressed archive' >&2
+echo 'Testing identical archives, and archives that differ' >&2
 
 check 0 "${T:?}/a.tar" "${T:?}/same.tar"
 [ ! -s "${T:?}/out" ] || fail 'Output from identical archives'
@@ -233,7 +239,40 @@ has 'b/dir/changed' || fail 'No b/dir/changed'
 has 'Only in a: removed' || fail 'No removed file'
 has 'Only in b: added' || fail 'No added file'
 
-check 0 "${T:?}/a.tar" "${T:?}/a.tar.gz"
+echo >&2
+echo 'Testing compressed archives, with and without gzip, bzip2 and xz' >&2
+
+mkdir -- "${T:?}/off"
+for Z in gzip:gz bzip2:bz2 xz:xz
+do
+    if [ ! -f "${T:?}/a.tar.${Z#*:}" ]
+    then
+        skip "${Z%%:*}"
+        continue
+    fi
+
+    check 0 "${T:?}/a.tar" "${T:?}/a.tar.${Z#*:}"
+
+    # Without the compressor, tar decompresses the archive itself (BSD, BusyBox), or fails with its own message (GNU)
+    printf '#!/bin/sh\nexit 1\n' >"${T:?}/off/${Z%%:*}"
+    chmod -- 755 "${T:?}/off/${Z%%:*}"
+    STATUS=0
+    PATH="${T:?}/off:${PATH:?}" "${TARDIFF:?}" "${T:?}/a.tar" "${T:?}/a.tar.${Z#*:}" >"${T:?}/out" 2>"${T:?}/err" || STATUS=$?
+    rm -- "${T:?}/off/${Z%%:*}"
+    case "${STATUS:?}" in
+        0)
+            [ ! -s "${T:?}/out" ] || fail "Output without ${Z%%:*}"
+            ;;
+        2)
+            [ -s "${T:?}/err" ] || fail "No message without ${Z%%:*}"
+            ;;
+        *)
+            fail "Expected exit 0 or 2 without ${Z%%:*}, got ${STATUS:?}"
+            ;;
+    esac
+    [ ! "$(ls -A -- "${T:?}/tmp")" ] ||
+        fail "Temporary directory left behind without ${Z%%:*}"
+done
 
 echo >&2
 echo 'Testing --' >&2
@@ -435,10 +474,11 @@ run_in_container ()
 
 if [ "${CONTAINER?}" ]
 then
-    run_in_container docker.io/library/debian 'apt-get update -qq && apt-get install -y -qq patch >/dev/null'
-    run_in_container docker.io/library/ubuntu 'apt-get update -qq && apt-get install -y -qq patch >/dev/null'
-    run_in_container docker.io/library/fedora 'dnf install -y -q diffutils tar gzip patch >/dev/null'
+    run_in_container docker.io/library/debian 'apt-get update -qq && apt-get install -y -qq patch bzip2 xz-utils'
+    run_in_container docker.io/library/ubuntu 'apt-get update -qq && apt-get install -y -qq patch bzip2 xz-utils'
+    run_in_container docker.io/library/fedora 'dnf install -y -q diffutils tar gzip bzip2 xz patch'
     run_in_container docker.io/library/busybox true
+    run_in_container docker.io/library/bash:3.2 'apk add -q xz' # Alpine
 fi
 
 if [ "${FAILED?}" ]

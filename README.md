@@ -99,7 +99,7 @@ See [SECURITY.md](SECURITY.md) to report a security problem.
 ./test
 ```
 
-The tests run `./lint` and then the tests on this machine, and again in Debian, Ubuntu, Fedora and BusyBox containers when Podman, Docker or the macOS `container` tool is running.
+The tests run `./lint` and then the tests on this machine, and again in Debian, Ubuntu, Fedora, BusyBox and Alpine containers when Podman, Docker or the macOS `container` tool is running. Compressed archives are tested with and without `gzip`, `bzip2` and `xz`.
 Setting up the Debian, Ubuntu and Fedora containers installs `patch` and other missing tools, which needs network access.
 Tests of options that the installed `diff` or `tar` doesn't support are skipped, and listed at the end.
 
