@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" width="1200" height="630" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">
+    <title>tardiff: compare two tar files with diff, by extracting them to a temporary directory</title>
+
+    <rect width="1200" height="630" fill="#fbf8f6"/>
+
+    <text x="80" y="104" font-size="64" font-weight="bold" fill="#9a0606">tardiff</text>
+    <text x="82" y="146" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="24" fill="#555555">Compare two tar files with diff, without unpacking them yourself.</text>
+
+    <!-- Tar files. -->
+    <g font-size="17">
+        <g>
+            <rect x="80" y="182" width="260" height="104" rx="10" fill="#ffffff" stroke="#e4ddd8" stroke-width="2"/>
+            <rect x="100" y="210" width="44" height="48" rx="4" fill="#c08a2b"/>
+            <rect x="96" y="204" width="52" height="14" rx="3" fill="#a07020"/>
+            <line x1="122" y1="218" x2="122" y2="258" stroke="#a07020" stroke-width="3"/>
+            <text x="162" y="230" font-weight="bold" fill="#222222">app-1.0.tar.gz</text>
+            <text x="162" y="256" font-size="14" fill="#9a9590">TAR_A</text>
+        </g>
+
+        <g>
+            <rect x="80" y="316" width="260" height="104" rx="10" fill="#ffffff" stroke="#e4ddd8" stroke-width="2"/>
+            <rect x="100" y="344" width="44" height="48" rx="4" fill="#c08a2b"/>
+            <rect x="96" y="338" width="52" height="14" rx="3" fill="#a07020"/>
+            <line x1="122" y1="352" x2="122" y2="392" stroke="#a07020" stroke-width="3"/>
+            <text x="162" y="364" font-weight="bold" fill="#222222">app-1.1.tar.gz</text>
+            <text x="162" y="390" font-size="14" fill="#9a9590">TAR_B</text>
+        </g>
+    </g>
+
+    <!-- Extraction. -->
+    <g fill="none" stroke="#9a0606" stroke-width="2.5">
+        <path d="M340 234 C370 234 370 270 414 270"/>
+        <path d="M340 368 C370 368 370 348 414 348"/>
+    </g>
+
+    <g fill="#9a0606">
+        <path d="M414 263 L424 270 L414 277 Z"/>
+        <path d="M414 341 L424 348 L414 355 Z"/>
+    </g>
+
+    <!-- Temporary directory. -->
+    <g font-size="16">
+        <rect x="430" y="182" width="200" height="238" rx="10" fill="#ffffff" stroke="#9a0606" stroke-width="2" stroke-dasharray="7 5"/>
+        <text x="446" y="214" font-size="14" fill="#555555">$TMPDIR/tardiff.*</text>
+        <line x1="446" y1="230" x2="614" y2="230" stroke="#eee8e4" stroke-width="2"/>
+        <text x="446" y="266" font-weight="bold" fill="#222222">a/</text>
+        <text x="470" y="292" fill="#333333">src/main.c</text>
+        <text x="446" y="340" font-weight="bold" fill="#222222">b/</text>
+        <text x="470" y="366" fill="#333333">src/main.c</text>
+        <text x="446" y="404" font-size="14" font-style="italic" fill="#9a0606">removed on exit</text>
+    </g>
+
+    <path d="M646 290 L666 307 L646 324" fill="none" stroke="#9a0606" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- Output. -->
+    <g font-size="15" xml:space="preserve">
+        <rect x="682" y="182" width="438" height="238" rx="10" fill="#2a2522"/>
+        <text x="702" y="216" font-size="14" fill="#f4efea"><tspan fill="#9a9590">$</tspan> tardiff -u -s 1 app-1.0.tar.gz app-1.1.tar.gz</text>
+        <text x="702" y="248" font-weight="bold" fill="#f4efea">--- a/src/main.c</text>
+        <text x="702" y="272" font-weight="bold" fill="#f4efea">+++ b/src/main.c</text>
+        <text x="702" y="296" fill="#7fb4d8">@@ -12,3 +12,3 @@</text>
+        <text x="702" y="320" fill="#c9c2bb"> int main(void) {</text>
+        <text x="702" y="344" fill="#e98b7f">-    return 1;</text>
+        <text x="702" y="368" fill="#8cc68c">+    return 0;</text>
+        <text x="702" y="392" fill="#c9c2bb"> }</text>
+    </g>
+
+    <!-- Exit status. -->
+    <g font-size="18" fill="#ffffff">
+        <rect x="80" y="476" width="328" height="52" rx="8" fill="#4a8a5a"/>
+        <rect x="436" y="476" width="328" height="52" rx="8" fill="#c08a2b"/>
+        <rect x="792" y="476" width="328" height="52" rx="8" fill="#9a0606"/>
+        <text x="104" y="508"><tspan font-size="22" font-weight="bold">0</tspan>   archives the same</text>
+        <text x="460" y="508"><tspan font-size="22" font-weight="bold">1</tspan>   archives differ</text>
+        <text x="816" y="508"><tspan font-size="22" font-weight="bold">2</tspan>   trouble</text>
+    </g>
+
+    <!-- Legend. -->
+    <g font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="18" fill="#555555">
+        <text x="80" y="580"><tspan font-weight="bold" fill="#222222">Exit status</tspan>: the status of diff</text>
+        <text x="80" y="608">Paths start with a/ and b/, so a unified diff applies with patch -p1. The tar files are not changed.</text>
+    </g>
+</svg>

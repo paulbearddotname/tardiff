@@ -8,6 +8,8 @@ Options between `--` and the tar files are passed to `diff` as they are, after `
 `tardiff` exits with the status of `diff`: 0 if the archives are the same, 1 if they differ, and 2 for trouble.
 The temporary directory is removed however `tardiff` exits, and the tar files are not changed.
 
+![tardiff: compare two tar files with diff, by extracting them to a temporary directory](tardiff.svg)
+
 ## Website
 
 https://paulbeard.name
